@@ -12,6 +12,8 @@ import EditorDialog from '../components/editor/editorDialog';
 import CurrentMenu from './currentMenu';
 import { registerGObjectClass } from '../utils/gjs';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
+import { Monitor } from 'resource:///org/gnome/shell/ui/layout.js';
+import { getMonitors, MonitorOrientation } from '../utils/ui';
 
 enum IndicatorState {
     DEFAULT = 1,
@@ -33,6 +35,7 @@ export default class Indicator extends PanelMenu.Button {
     private _editorDialog: EditorDialog | null;
     private _currentMenu: CurrentMenu | null;
     private _state: IndicatorState;
+    private _editingOrientation: MonitorOrientation;
     private _enableScaling: boolean;
     private _path: string;
     private _keyPressEvent: number | null;
@@ -61,6 +64,7 @@ export default class Indicator extends PanelMenu.Button {
         this._editorDialog = null;
         this._currentMenu = null;
         this._state = IndicatorState.DEFAULT;
+        this._editingOrientation = 'landscape';
         this._keyPressEvent = null;
         this._enableScaling = false;
         this._path = path;
@@ -95,26 +99,77 @@ export default class Indicator extends PanelMenu.Button {
         this.menu.toggle();
     }
 
-    public newLayoutOnClick(showLegendOnly: boolean) {
-        this.menu.close(true);
+    private _getTargetMonitorForOrientation(
+        orientation: MonitorOrientation,
+    ): Monitor {
+        const monitors = getMonitors();
+        const primary = monitors[Main.layoutManager.primaryIndex];
+        if (orientation === 'portrait') {
+            return monitors.find((m) => m.height > m.width) ?? primary;
+        }
+        if (primary && primary.width >= primary.height) return primary;
+        return monitors.find((m) => m.width >= m.height) ?? primary;
+    }
 
-        const newLayout = new Layout(
-            [
-                new Tile({ x: 0, y: 0, width: 0.3, height: 1, groups: [1] }),
-                new Tile({ x: 0.3, y: 0, width: 0.7, height: 1, groups: [1] }),
-            ],
-            `${Shell.Global.get().get_current_time()}`,
-        );
+    public newLayoutOnClick(
+        showLegendOnly: boolean,
+        orientation: MonitorOrientation = 'landscape',
+    ) {
+        this.menu.close(true);
+        this._editingOrientation = orientation;
+
+        const now = Shell.Global.get().get_current_time();
+        const newLayout =
+            orientation === 'portrait'
+                ? new Layout(
+                      [
+                          new Tile({
+                              x: 0,
+                              y: 0,
+                              width: 1,
+                              height: 0.3,
+                              groups: [1],
+                          }),
+                          new Tile({
+                              x: 0,
+                              y: 0.3,
+                              width: 1,
+                              height: 0.7,
+                              groups: [1],
+                          }),
+                      ],
+                      `portrait-${now}`,
+                  )
+                : new Layout(
+                      [
+                          new Tile({
+                              x: 0,
+                              y: 0,
+                              width: 0.3,
+                              height: 1,
+                              groups: [1],
+                          }),
+                          new Tile({
+                              x: 0.3,
+                              y: 0,
+                              width: 0.7,
+                              height: 1,
+                              groups: [1],
+                          }),
+                      ],
+                      `${now}`,
+                  );
 
         if (this._layoutEditor) {
-            this._layoutEditor.layout = newLayout;
-        } else {
-            this._layoutEditor = new LayoutEditor(
-                newLayout,
-                Main.layoutManager.monitors[Main.layoutManager.primaryIndex],
-                this._enableScaling,
-            );
+            this._layoutEditor.destroy();
+            this._layoutEditor = null;
         }
+        this._layoutEditor = new LayoutEditor(
+            newLayout,
+            this._getTargetMonitorForOrientation(orientation),
+            this._enableScaling,
+            orientation,
+        );
         this._setState(IndicatorState.CREATE_NEW);
         if (showLegendOnly) this.openMenu(true);
     }
@@ -124,11 +179,15 @@ export default class Indicator extends PanelMenu.Button {
 
         this._editorDialog = new EditorDialog({
             enableScaling: this._enableScaling,
-            onNewLayout: () => {
-                this.newLayoutOnClick(false);
+            onNewLayout: (orientation: MonitorOrientation) => {
+                this.newLayoutOnClick(false, orientation);
             },
-            onDeleteLayout: (ind: number, lay: Layout) => {
-                GlobalState.get().deleteLayout(lay);
+            onDeleteLayout: (
+                ind: number,
+                lay: Layout,
+                orientation: MonitorOrientation,
+            ) => {
+                GlobalState.get().deleteLayout(lay, orientation);
 
                 if (
                     this._layoutEditor &&
@@ -136,7 +195,12 @@ export default class Indicator extends PanelMenu.Button {
                 )
                     this.cancelLayoutOnClick();
             },
-            onSelectLayout: (ind: number, lay: Layout) => {
+            onSelectLayout: (
+                ind: number,
+                lay: Layout,
+                orientation: MonitorOrientation,
+            ) => {
+                this._editingOrientation = orientation;
                 const layCopy = new Layout(
                     lay.tiles.map(
                         (t) =>
@@ -152,16 +216,15 @@ export default class Indicator extends PanelMenu.Button {
                 );
 
                 if (this._layoutEditor) {
-                    this._layoutEditor.layout = layCopy;
-                } else {
-                    this._layoutEditor = new LayoutEditor(
-                        layCopy,
-                        Main.layoutManager.monitors[
-                            Main.layoutManager.primaryIndex
-                        ],
-                        this._enableScaling,
-                    );
+                    this._layoutEditor.destroy();
+                    this._layoutEditor = null;
                 }
+                this._layoutEditor = new LayoutEditor(
+                    layCopy,
+                    this._getTargetMonitorForOrientation(orientation),
+                    this._enableScaling,
+                    orientation,
+                );
 
                 this._setState(IndicatorState.EDITING_LAYOUT);
             },
@@ -169,8 +232,12 @@ export default class Indicator extends PanelMenu.Button {
                 this._editorDialog?.destroy();
                 this._editorDialog = null;
             },
-            onReorderLayout: (fromIndex: number, toIndex: number) => {
-                GlobalState.get().swapLayouts(fromIndex, toIndex);
+            onReorderLayout: (
+                fromIndex: number,
+                toIndex: number,
+                orientation: MonitorOrientation,
+            ) => {
+                GlobalState.get().swapLayouts(fromIndex, toIndex, orientation);
             },
             path: this._path,
             legend: showLegend,
@@ -191,8 +258,8 @@ export default class Indicator extends PanelMenu.Button {
         const newLayout = this._layoutEditor.layout;
 
         if (this._state === IndicatorState.CREATE_NEW)
-            GlobalState.get().addLayout(newLayout);
-        else GlobalState.get().editLayout(newLayout);
+            GlobalState.get().addLayout(newLayout, this._editingOrientation);
+        else GlobalState.get().editLayout(newLayout, this._editingOrientation);
 
         this.menu.toggle();
 

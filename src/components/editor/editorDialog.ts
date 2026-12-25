@@ -11,6 +11,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {
     enableScalingFactorSupport,
     getMonitorScalingFactor,
+    MonitorOrientation,
 } from '../../utils/ui';
 import { _ } from '../../translations';
 import { widgetOrientation } from '../../utils/gnomesupport';
@@ -20,19 +21,34 @@ export default class EditorDialog extends ModalDialog.ModalDialog {
 
     private readonly _layoutHeight: number = 72;
     private readonly _layoutWidth: number = 128; // 16:9 ratio. -> (16*layoutHeight) / 9 and then rounded to int
+    private readonly _portraitLayoutHeight: number = 128;
+    private readonly _portraitLayoutWidth: number = 72; // 9:16 ratio
     private readonly _gapsSize: number = 3;
 
-    private _layoutsBoxLayout: St.BoxLayout;
+    private _landscapeLayoutsBox: St.BoxLayout;
+    private _portraitLayoutsBox: St.BoxLayout;
 
     constructor(params: {
         enableScaling: boolean;
-        onDeleteLayout: (_ind: number, _lay: Layout) => void;
-        onSelectLayout: (_ind: number, _lay: Layout) => void;
-        onNewLayout: () => void;
+        onDeleteLayout: (
+            _ind: number,
+            _lay: Layout,
+            _orientation: MonitorOrientation,
+        ) => void;
+        onSelectLayout: (
+            _ind: number,
+            _lay: Layout,
+            _orientation: MonitorOrientation,
+        ) => void;
+        onNewLayout: (_orientation: MonitorOrientation) => void;
         legend: boolean;
         onClose: () => void;
         path: string;
-        onReorderLayout: (_fromIndex: number, _toIndex: number) => void;
+        onReorderLayout: (
+            _fromIndex: number,
+            _toIndex: number,
+            _orientation: MonitorOrientation,
+        ) => void;
     }) {
         super({
             destroyOnClose: true,
@@ -56,20 +72,43 @@ export default class EditorDialog extends ModalDialog.ModalDialog {
             }),
         );
 
-        this._layoutsBoxLayout = new St.BoxLayout({
+        const sectionsBox = new St.BoxLayout({
+            ...widgetOrientation(true),
+            xAlign: Clutter.ActorAlign.CENTER,
+            style: 'spacing: 16px;',
+        });
+        this.contentLayout.add_child(sectionsBox);
+
+        sectionsBox.add_child(
+            new St.Label({
+                text: _('Landscape Layouts (16:9)'),
+                xAlign: Clutter.ActorAlign.CENTER,
+                xExpand: true,
+                styleClass: 'monitor-layouts-title',
+            }),
+        );
+        this._landscapeLayoutsBox = new St.BoxLayout({
             styleClass: 'layouts-box-layout',
             xAlign: Clutter.ActorAlign.CENTER,
         });
-        this.contentLayout.add_child(this._layoutsBoxLayout);
+        sectionsBox.add_child(this._landscapeLayoutsBox);
+
+        sectionsBox.add_child(
+            new St.Label({
+                text: _('Portrait Layouts (9:16)'),
+                xAlign: Clutter.ActorAlign.CENTER,
+                xExpand: true,
+                styleClass: 'monitor-layouts-title',
+            }),
+        );
+        this._portraitLayoutsBox = new St.BoxLayout({
+            styleClass: 'layouts-box-layout',
+            xAlign: Clutter.ActorAlign.CENTER,
+        });
+        sectionsBox.add_child(this._portraitLayoutsBox);
 
         if (!params.legend) {
-            this._drawLayouts({
-                layouts: GlobalState.get().layouts,
-                ...params,
-            });
-            /* this._signals.connect(GlobalState.get(), GlobalState.SIGNAL_LAYOUTS_CHANGED, () => {
-                this._drawLayouts({ layouts: GlobalState.get().layouts, ...params });
-            });*/
+            this._drawAllLayouts(params);
         }
 
         this.addButton({
@@ -228,17 +267,71 @@ export default class EditorDialog extends ModalDialog.ModalDialog {
         });
     }
 
-    private _drawLayouts(params: {
-        layouts: Layout[];
-        onDeleteLayout: (_ind: number, _lay: Layout) => void;
-        onSelectLayout: (_ind: number, _lay: Layout) => void;
-        onNewLayout: () => void;
+    private _drawAllLayouts(params: {
+        onDeleteLayout: (
+            _ind: number,
+            _lay: Layout,
+            _orientation: MonitorOrientation,
+        ) => void;
+        onSelectLayout: (
+            _ind: number,
+            _lay: Layout,
+            _orientation: MonitorOrientation,
+        ) => void;
+        onNewLayout: (_orientation: MonitorOrientation) => void;
         onClose: () => void;
-        onReorderLayout: (_fromIndex: number, _toIndex: number) => void;
+        onReorderLayout: (
+            _fromIndex: number,
+            _toIndex: number,
+            _orientation: MonitorOrientation,
+        ) => void;
+        path: string;
+    }) {
+        this._drawLayoutsSection({
+            ...params,
+            container: this._landscapeLayoutsBox,
+            layouts: GlobalState.get().getLayoutsForOrientation('landscape'),
+            orientation: 'landscape',
+            layoutWidth: this._layoutWidth,
+            layoutHeight: this._layoutHeight,
+        });
+        this._drawLayoutsSection({
+            ...params,
+            container: this._portraitLayoutsBox,
+            layouts: GlobalState.get().getLayoutsForOrientation('portrait'),
+            orientation: 'portrait',
+            layoutWidth: this._portraitLayoutWidth,
+            layoutHeight: this._portraitLayoutHeight,
+        });
+    }
+
+    private _drawLayoutsSection(params: {
+        container: St.BoxLayout;
+        layouts: Layout[];
+        orientation: MonitorOrientation;
+        layoutWidth: number;
+        layoutHeight: number;
+        onDeleteLayout: (
+            _ind: number,
+            _lay: Layout,
+            _orientation: MonitorOrientation,
+        ) => void;
+        onSelectLayout: (
+            _ind: number,
+            _lay: Layout,
+            _orientation: MonitorOrientation,
+        ) => void;
+        onNewLayout: (_orientation: MonitorOrientation) => void;
+        onClose: () => void;
+        onReorderLayout: (
+            _fromIndex: number,
+            _toIndex: number,
+            _orientation: MonitorOrientation,
+        ) => void;
         path: string;
     }) {
         const gaps = Settings.get_inner_gaps(1).top > 0 ? this._gapsSize : 0;
-        this._layoutsBoxLayout.destroy_all_children();
+        params.container.destroy_all_children();
 
         params.layouts.forEach((lay, btnInd) => {
             const layoutBox = new St.BoxLayout({
@@ -246,17 +339,16 @@ export default class EditorDialog extends ModalDialog.ModalDialog {
                 styleClass: 'layout-button-container',
                 ...widgetOrientation(true),
             });
-            this._layoutsBoxLayout.add_child(layoutBox);
+            params.container.add_child(layoutBox);
             const btn = new LayoutButton(
                 layoutBox,
                 lay,
                 gaps,
-                this._layoutHeight,
-                this._layoutWidth,
+                params.layoutHeight,
+                params.layoutWidth,
             );
             const moveAndDeleteButtonsBox = new St.BoxLayout({
                 xAlign: Clutter.ActorAlign.CENTER,
-                //styleClass: 'layout-button-container',
                 ...widgetOrientation(false),
             });
             layoutBox.add_child(moveAndDeleteButtonsBox);
@@ -276,11 +368,12 @@ export default class EditorDialog extends ModalDialog.ModalDialog {
                         iconSize: 16,
                     });
                     moveLeftBtn.connect('clicked', () => {
-                        params.onReorderLayout(btnInd, btnInd-1);
-                        this._drawLayouts({
-                            ...params,
-                            layouts: GlobalState.get().layouts,
-                        });
+                        params.onReorderLayout(
+                            btnInd,
+                            btnInd - 1,
+                            params.orientation,
+                        );
+                        this._drawAllLayouts(params);
                     });
                     moveAndDeleteButtonsBox.add_child(moveLeftBtn);
                 }
@@ -298,11 +391,8 @@ export default class EditorDialog extends ModalDialog.ModalDialog {
                     iconSize: 16,
                 });
                 deleteBtn.connect('clicked', () => {
-                    params.onDeleteLayout(btnInd, lay);
-                    this._drawLayouts({
-                        ...params,
-                        layouts: GlobalState.get().layouts,
-                    });
+                    params.onDeleteLayout(btnInd, lay, params.orientation);
+                    this._drawAllLayouts(params);
                 });
                 moveAndDeleteButtonsBox.add_child(deleteBtn);
                 // move right button if not last layout
@@ -320,17 +410,18 @@ export default class EditorDialog extends ModalDialog.ModalDialog {
                         iconSize: 16,
                     });
                     moveRightBtn.connect('clicked', () => {
-                        params.onReorderLayout(btnInd, btnInd+1);
-                        this._drawLayouts({
-                            ...params,
-                            layouts: GlobalState.get().layouts,
-                        });
+                        params.onReorderLayout(
+                            btnInd,
+                            btnInd + 1,
+                            params.orientation,
+                        );
+                        this._drawAllLayouts(params);
                     });
                     moveAndDeleteButtonsBox.add_child(moveRightBtn);
                 }
             }
             btn.connect('clicked', () => {
-                params.onSelectLayout(btnInd, lay);
+                params.onSelectLayout(btnInd, lay, params.orientation);
                 this._makeLegendDialog({
                     onClose: params.onClose,
                     path: params.path,
@@ -344,16 +435,18 @@ export default class EditorDialog extends ModalDialog.ModalDialog {
             styleClass: 'layout-button-container',
             ...widgetOrientation(true),
         });
-        this._layoutsBoxLayout.add_child(box);
+        params.container.add_child(box);
         const newLayoutBtn = new LayoutButton(
             box,
             new Layout(
                 [new Tile({ x: 0, y: 0, width: 1, height: 1, groups: [] })],
-                'New Layout',
+                params.orientation === 'portrait'
+                    ? 'New Portrait Layout'
+                    : 'New Landscape Layout',
             ),
             gaps,
-            this._layoutHeight,
-            this._layoutWidth,
+            params.layoutHeight,
+            params.layoutWidth,
         );
         const icon = new St.Icon({
             gicon: Gio.icon_new_for_string(
@@ -364,7 +457,7 @@ export default class EditorDialog extends ModalDialog.ModalDialog {
         icon.set_size(newLayoutBtn.child.width, newLayoutBtn.child.height);
         newLayoutBtn.child.add_child(icon);
         newLayoutBtn.connect('clicked', () => {
-            params.onNewLayout();
+            params.onNewLayout(params.orientation);
             this._makeLegendDialog({
                 onClose: params.onClose,
                 path: params.path,

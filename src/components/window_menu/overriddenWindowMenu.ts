@@ -8,9 +8,11 @@ import { registerGObjectClass } from '../../utils/gjs';
 import Tile from '../../components/layout/Tile';
 import {
     enableScalingFactorSupport,
+    getMonitorOrientation,
     getMonitorScalingFactor,
     getWindows,
     isFractionalScalingEnabled,
+    MonitorOrientation,
 } from '../../utils/ui';
 import ExtendedWindow from '../../components/tilingsystem/extendedWindow';
 import TileUtils from '../../components/layout/TileUtils';
@@ -30,6 +32,7 @@ export function buildMenuWithLayoutIcon(
     importantTiles: Tile[],
     tiles: Tile[],
     innerGaps: number,
+    orientation: MonitorOrientation = 'landscape',
 ) {
     popupMenu.add_child(
         new St.Label({
@@ -38,14 +41,18 @@ export function buildMenuWithLayoutIcon(
             xExpand: true,
         }),
     );
+    const width =
+        orientation === 'portrait' ? LAYOUT_ICON_HEIGHT : LAYOUT_ICON_WIDTH;
+    const height =
+        orientation === 'portrait' ? LAYOUT_ICON_WIDTH : LAYOUT_ICON_HEIGHT;
     const layoutIcon = new LayoutIcon(
         popupMenu,
         importantTiles,
         tiles,
         buildMarginOf(innerGaps),
         buildMarginOf(4),
-        LAYOUT_ICON_WIDTH,
-        LAYOUT_ICON_HEIGHT,
+        width,
+        height,
     );
     layoutIcon.set_x_align(Clutter.ActorAlign.END);
 }
@@ -104,7 +111,8 @@ export default class OverriddenWindowMenu extends GObject.Object {
         const oldFunction = OverriddenWindowMenu._old_buildMenu?.bind(this);
         if (oldFunction) oldFunction(window);
 
-        const layouts = GlobalState.get().layouts;
+        const orientation = getMonitorOrientation(window.get_monitor());
+        const layouts = GlobalState.get().getLayoutsForOrientation(orientation);
         if (layouts.length === 0) return;
 
         const workArea = Main.layoutManager.getWorkAreaForMonitor(
@@ -171,6 +179,7 @@ export default class OverriddenWindowMenu extends GObject.Object {
                 [vacantTiles[bestTileIndex]],
                 tiles,
                 INNER_GAPS,
+                orientation,
             );
             vacantPopupMenu.connect('activate', () => {
                 OverriddenWindowMenu.get().emit(
@@ -193,6 +202,7 @@ export default class OverriddenWindowMenu extends GObject.Object {
                 [vacantTiles[0]],
                 tiles,
                 INNER_GAPS,
+                orientation,
             );
             vacantLeftPopupMenu.connect('activate', () => {
                 OverriddenWindowMenu.get().emit(
@@ -216,6 +226,7 @@ export default class OverriddenWindowMenu extends GObject.Object {
                 [tilesFromRightToLeft[0]],
                 tiles,
                 INNER_GAPS,
+                orientation,
             );
             vacantRightPopupMenu.connect('activate', () => {
                 OverriddenWindowMenu.get().emit(
@@ -257,8 +268,8 @@ export default class OverriddenWindowMenu extends GObject.Object {
         if (enableScaling)
             enableScalingFactorSupport(layoutsPopupMenu, scalingFactor);
 
-        const layoutHeight: number = 30;
-        const layoutWidth: number = 52; // 16:9 ratio. -> (16*layoutHeight) / 9 and then rounded to int
+        const layoutHeight: number = orientation === 'portrait' ? 52 : 30;
+        const layoutWidth: number = orientation === 'portrait' ? 30 : 52; // 16:9 / 9:16 ratio
         layouts.forEach((lay, ind) => {
             const row = rows[Math.floor(ind / layoutsPerRow)];
             const layoutWidget = new LayoutTileButtons(

@@ -593,12 +593,8 @@ export default class TilingShellExtensionPreferences extends ExtensionPreference
             _('Bring back the default layouts'),
             () => {
                 Settings.reset_layouts_json();
-                const layouts = Settings.get_layouts_json();
-                const newSelectedLayouts = Settings.get_selected_layouts().map(
-                    (monitors_selected) =>
-                        monitors_selected.map(() => layouts[0].id),
-                );
-                Settings.save_selected_layouts(newSelectedLayouts);
+                Settings.reset_portrait_layouts_json();
+                Settings.save_selected_layouts([]);
             },
             'destructive-action',
         );

@@ -117,6 +117,7 @@ export default class Settings {
     static KEY_SNAP_ASSISTANT_ANIMATION_TIME = 'snap-assistant-animation-time';
     static KEY_TILE_PREVIEW_ANIMATION_TIME = 'tile-preview-animation-time';
     static KEY_SETTING_LAYOUTS_JSON = 'layouts-json';
+    static KEY_SETTING_PORTRAIT_LAYOUTS_JSON = 'portrait-layouts-json';
     static KEY_SETTING_SELECTED_LAYOUTS = 'selected-layouts';
     static KEY_WINDOW_BORDER_WIDTH = 'window-border-width';
     static KEY_ENABLE_SMART_WINDOW_BORDER_RADIUS = 'enable-smart-window-border-radius';
@@ -582,6 +583,26 @@ export default class Settings {
         }
     }
 
+    static get_portrait_layouts_json(): Layout[] {
+        try {
+            const layouts = JSON.parse(
+                this._settings?.get_string(
+                    this.KEY_SETTING_PORTRAIT_LAYOUTS_JSON,
+                ) || '[]',
+            ) as Layout[];
+            if (layouts.length === 0)
+                throw new Error('At least one portrait layout is required');
+            return layouts.filter((layout) => layout.tiles.length > 0);
+        } catch (_unused) {
+            this.reset_portrait_layouts_json();
+            return JSON.parse(
+                this._settings?.get_string(
+                    this.KEY_SETTING_PORTRAIT_LAYOUTS_JSON,
+                ) || '[]',
+            ) as Layout[];
+        }
+    }
+
     static get_selected_layouts(): string[][] {
         const variant = this._settings?.get_value(
             Settings.KEY_SETTING_SELECTED_LAYOUTS,
@@ -720,6 +741,101 @@ export default class Settings {
     static save_layouts_json(layouts: Layout[]) {
         this._settings?.set_string(
             this.KEY_SETTING_LAYOUTS_JSON,
+            JSON.stringify(layouts),
+        );
+    }
+
+    static reset_portrait_layouts_json() {
+        this.save_portrait_layouts_json([
+            new Layout(
+                [
+                    new Tile({
+                        x: 0,
+                        y: 0,
+                        height: 0.5,
+                        width: 1,
+                        groups: [1],
+                    }),
+                    new Tile({
+                        x: 0,
+                        y: 0.5,
+                        height: 0.5,
+                        width: 1,
+                        groups: [1],
+                    }),
+                ],
+                'Portrait 1',
+            ),
+            new Layout(
+                [
+                    new Tile({
+                        x: 0,
+                        y: 0,
+                        height: 0.33,
+                        width: 1,
+                        groups: [1],
+                    }),
+                    new Tile({
+                        x: 0,
+                        y: 0.33,
+                        height: 0.67,
+                        width: 1,
+                        groups: [1],
+                    }),
+                ],
+                'Portrait 2',
+            ),
+            new Layout(
+                [
+                    new Tile({
+                        x: 0,
+                        y: 0,
+                        height: 0.67,
+                        width: 1,
+                        groups: [1],
+                    }),
+                    new Tile({
+                        x: 0,
+                        y: 0.67,
+                        height: 0.33,
+                        width: 1,
+                        groups: [1],
+                    }),
+                ],
+                'Portrait 3',
+            ),
+            new Layout(
+                [
+                    new Tile({
+                        x: 0,
+                        y: 0,
+                        height: 0.33,
+                        width: 1,
+                        groups: [1],
+                    }),
+                    new Tile({
+                        x: 0,
+                        y: 0.33,
+                        height: 0.34,
+                        width: 1,
+                        groups: [1, 2],
+                    }),
+                    new Tile({
+                        x: 0,
+                        y: 0.67,
+                        height: 0.33,
+                        width: 1,
+                        groups: [2],
+                    }),
+                ],
+                'Portrait 4',
+            ),
+        ]);
+    }
+
+    static save_portrait_layouts_json(layouts: Layout[]) {
+        this._settings?.set_string(
+            this.KEY_SETTING_PORTRAIT_LAYOUTS_JSON,
             JSON.stringify(layouts),
         );
     }

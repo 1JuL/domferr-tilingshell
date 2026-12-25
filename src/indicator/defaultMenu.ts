@@ -4,9 +4,11 @@ import Indicator from './indicator';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {
     enableScalingFactorSupport,
+    getMonitorOrientation,
     getMonitors,
     getMonitorScalingFactor,
     getScalingFactorOf,
+    MonitorOrientation,
 } from '../utils/ui';
 import Settings from '../settings/settings';
 import GlobalState from '../utils/globalState';
@@ -37,6 +39,7 @@ class LayoutsRow extends St.BoxLayout {
     private _layoutsButtons: LayoutButton[];
     private _label: St.Label;
     private _monitor: Monitor;
+    private _orientation: MonitorOrientation;
 
     constructor(
         parent: Clutter.Actor,
@@ -61,6 +64,7 @@ class LayoutsRow extends St.BoxLayout {
             styleClass: 'layouts-box-layout',
         });
         this._monitor = monitor;
+        this._orientation = getMonitorOrientation(monitor.index);
         this._label = new St.Label({
             text: `${_('Monitor')} ${this._monitor.index + 1}`,
             styleClass: 'monitor-layouts-title',
@@ -74,8 +78,10 @@ class LayoutsRow extends St.BoxLayout {
         const selectedIndex = layouts.findIndex((lay) => lay.id === selectedId);
         const hasGaps = Settings.get_inner_gaps(1).top > 0;
 
-        const layoutHeight: number = 36;
-        const layoutWidth: number = 64; // 16:9 ratio. -> (16*layoutHeight) / 9 and then rounded to int
+        const layoutHeight: number =
+            this._orientation === 'portrait' ? 64 : 36;
+        const layoutWidth: number =
+            this._orientation === 'portrait' ? 36 : 64; // 16:9 / 9:16 ratio
 
         this._layoutsButtons = layouts.map((lay, ind) => {
             const btn = new LayoutButton(
@@ -95,9 +101,9 @@ class LayoutsRow extends St.BoxLayout {
     }
 
     public selectLayout(selectedId: string) {
-        const selectedIndex = GlobalState.get().layouts.findIndex(
-            (lay) => lay.id === selectedId,
-        );
+        const selectedIndex = GlobalState.get()
+            .getLayoutsForOrientation(this._orientation)
+            .findIndex((lay) => lay.id === selectedId);
         this._layoutsButtons.forEach((btn, ind) =>
             btn.set_checked(ind === selectedIndex),
         );
@@ -150,6 +156,7 @@ export default class DefaultMenu implements CurrentMenu {
     private readonly _indicator: Indicator;
 
     private _layoutsRows: LayoutsRow[];
+    private _monitorOrientations: MonitorOrientation[];
     private _container: St.BoxLayout;
     private _scalingFactor: number;
     private _children: St.Widget[];
@@ -189,11 +196,19 @@ export default class DefaultMenu implements CurrentMenu {
         this._scalingFactor = getScalingFactorOf(this._container)[1];
 
         this._layoutsRows = [];
+        this._monitorOrientations = [];
         this._drawLayouts();
         // update the layouts shown by the indicator when they are modified
         this._signals.connect(
             Settings,
             Settings.KEY_SETTING_LAYOUTS_JSON,
+            () => {
+                this._drawLayouts();
+            },
+        );
+        this._signals.connect(
+            Settings,
+            Settings.KEY_SETTING_PORTRAIT_LAYOUTS_JSON,
             () => {
                 this._drawLayouts();
             },
@@ -216,9 +231,11 @@ export default class DefaultMenu implements CurrentMenu {
                     global.workspaceManager.get_active_workspace_index();
                 getMonitors().forEach((m, index) => {
                     const selectedId =
-                        wsIndex < selected_layouts.length
+                        wsIndex < selected_layouts.length &&
+                        index < selected_layouts[wsIndex].length
                             ? selected_layouts[wsIndex][index]
-                            : GlobalState.get().layouts[0].id;
+                            : GlobalState.get().getLayoutsForMonitor(m.index)[0]
+                                  .id;
                     this._layoutsRows[index].selectLayout(selectedId);
                 });
             },
@@ -233,27 +250,41 @@ export default class DefaultMenu implements CurrentMenu {
                     global.workspaceManager.get_active_workspace_index();
                 getMonitors().forEach((m, index) => {
                     const selectedId =
-                        wsIndex < selected_layouts.length
+                        wsIndex < selected_layouts.length &&
+                        index < selected_layouts[wsIndex].length
                             ? selected_layouts[wsIndex][index]
-                            : GlobalState.get().layouts[0].id;
+                            : GlobalState.get().getLayoutsForMonitor(m.index)[0]
+                                  .id;
                     this._layoutsRows[index].selectLayout(selectedId);
                 });
             },
         );
 
         this._signals.connect(Main.layoutManager, 'monitors-changed', () => {
-            if (!enableScalingFactor) return;
+            if (enableScalingFactor) {
+                const monitor = Main.layoutManager.findMonitorForActor(
+                    this._container,
+                );
+                const scalingFactor = getMonitorScalingFactor(
+                    monitor?.index ?? Main.layoutManager.primaryIndex,
+                );
+                enableScalingFactorSupport(this._container, scalingFactor);
 
-            const monitor = Main.layoutManager.findMonitorForActor(
-                this._container,
-            );
-            const scalingFactor = getMonitorScalingFactor(
-                monitor?.index ?? Main.layoutManager.primaryIndex,
-            );
-            enableScalingFactorSupport(this._container, scalingFactor);
+                this._updateScaling();
+            }
 
-            this._updateScaling();
-            if (this._layoutsRows.length !== getMonitors().length)
+            const monitors = getMonitors();
+            const orientationsChanged =
+                monitors.length !== this._monitorOrientations.length ||
+                monitors.some(
+                    (m, idx) =>
+                        getMonitorOrientation(m.index) !==
+                        this._monitorOrientations[idx],
+                );
+            if (
+                this._layoutsRows.length !== monitors.length ||
+                orientationsChanged
+            )
                 this._drawLayouts();
 
             // compute monitors details and update labels asynchronously (if we have successful results...)
@@ -416,14 +447,19 @@ export default class DefaultMenu implements CurrentMenu {
     }
 
     private _drawLayouts() {
-        const layouts = GlobalState.get().layouts;
         this._container.destroy_all_children();
         this._layoutsRows = [];
 
         const selected_layouts = Settings.get_selected_layouts();
         const ws_index = global.workspaceManager.get_active_workspace_index();
         const monitors = getMonitors();
+        this._monitorOrientations = monitors.map((m) =>
+            getMonitorOrientation(m.index),
+        );
         this._layoutsRows = monitors.map((monitor) => {
+            const monitorLayouts = GlobalState.get().getLayoutsForMonitor(
+                monitor.index,
+            );
             const ws_selected_layouts =
                 ws_index < selected_layouts.length
                     ? selected_layouts[ws_index]
@@ -431,10 +467,10 @@ export default class DefaultMenu implements CurrentMenu {
             const selectedId =
                 monitor.index < ws_selected_layouts.length
                     ? ws_selected_layouts[monitor.index]
-                    : GlobalState.get().layouts[0].id;
+                    : monitorLayouts[0].id;
             const row = new LayoutsRow(
                 this._container,
-                layouts,
+                monitorLayouts,
                 selectedId,
                 monitors.length > 1,
                 monitor,

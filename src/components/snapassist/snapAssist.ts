@@ -11,6 +11,7 @@ import {
     buildMarginOf,
     enableScalingFactorSupport,
     getScalingFactorOf,
+    MonitorOrientation,
 } from '../../utils/ui';
 import { buildBlurEffect } from '../../utils/gnomesupport';
 
@@ -20,6 +21,9 @@ const GAPS = 4;
 // 16:9 ratio and then rounded to int
 const SNAP_ASSIST_LAYOUT_WIDTH = 120;
 const SNAP_ASSIST_LAYOUT_HEIGHT = 68;
+// 9:16 ratio and then rounded to int
+const SNAP_ASSIST_PORTRAIT_LAYOUT_WIDTH = 68;
+const SNAP_ASSIST_PORTRAIT_LAYOUT_HEIGHT = 120;
 
 class SnapAssistContent extends St.BoxLayout {
     static { registerGObjectClass(this, {
@@ -64,8 +68,9 @@ class SnapAssistContent extends St.BoxLayout {
     private _blur: boolean;
     private _snapAssistantThreshold: number;
     private _snapAssistantAnimationTime: number;
+    private _orientation: MonitorOrientation;
 
-    constructor(container: St.Widget) {
+    constructor(container: St.Widget, orientation: MonitorOrientation) {
         super({
             name: 'snap_assist_content',
             xAlign: Clutter.ActorAlign.CENTER,
@@ -75,6 +80,7 @@ class SnapAssistContent extends St.BoxLayout {
         });
         this._container = container;
         this._container.add_child(this);
+        this._orientation = orientation;
 
         this._signals = new SignalHandling();
         this._snapAssistLayouts = [];
@@ -113,12 +119,18 @@ class SnapAssistContent extends St.BoxLayout {
             },
         );
 
-        this._setLayouts(GlobalState.get().layouts);
+        this._setLayouts(
+            GlobalState.get().getLayoutsForOrientation(this._orientation),
+        );
         this._signals.connect(
             GlobalState.get(),
             GlobalState.SIGNAL_LAYOUTS_CHANGED,
             () => {
-                this._setLayouts(GlobalState.get().layouts);
+                this._setLayouts(
+                    GlobalState.get().getLayoutsForOrientation(
+                        this._orientation,
+                    ),
+                );
             },
         );
 
@@ -233,6 +245,14 @@ class SnapAssistContent extends St.BoxLayout {
         });
     }
 
+    public updateOrientation(orientation: MonitorOrientation) {
+        if (this._orientation === orientation) return;
+        this._orientation = orientation;
+        this._setLayouts(
+            GlobalState.get().getLayoutsForOrientation(this._orientation),
+        );
+    }
+
     private _setLayouts(layouts: Layout[]) {
         this._snapAssistLayouts.forEach((lay) => lay.destroy());
         this.remove_all_children();
@@ -241,8 +261,14 @@ class SnapAssistContent extends St.BoxLayout {
 
         const layoutGaps = buildMarginOf(GAPS);
 
-        const width = SNAP_ASSIST_LAYOUT_WIDTH * scalingFactor;
-        const height = SNAP_ASSIST_LAYOUT_HEIGHT * scalingFactor;
+        const width =
+            (this._orientation === 'portrait'
+                ? SNAP_ASSIST_PORTRAIT_LAYOUT_WIDTH
+                : SNAP_ASSIST_LAYOUT_WIDTH) * scalingFactor;
+        const height =
+            (this._orientation === 'portrait'
+                ? SNAP_ASSIST_PORTRAIT_LAYOUT_HEIGHT
+                : SNAP_ASSIST_LAYOUT_HEIGHT) * scalingFactor;
         // build the layouts inside the snap assistant. Place a spacer between each layout
         this._snapAssistLayouts = layouts.map((lay, ind) => {
             const saLay = new SnapAssistLayout(
@@ -407,6 +433,7 @@ export default class SnapAssist extends St.Widget {
         parent: Clutter.Actor,
         workArea: Mtk.Rectangle,
         scalingFactor?: number,
+        orientation: MonitorOrientation = 'landscape',
     ) {
         super();
         parent.add_child(this);
@@ -414,13 +441,16 @@ export default class SnapAssist extends St.Widget {
         this.set_clip(0, 0, workArea.width, workArea.height);
         if (scalingFactor) enableScalingFactorSupport(this, scalingFactor);
 
-        this._content = new SnapAssistContent(this);
+        this._content = new SnapAssistContent(this, orientation);
     }
 
     public set workArea(newWorkArea: Mtk.Rectangle) {
         this.set_position(newWorkArea.x, newWorkArea.y);
         this.set_width(newWorkArea.width);
         this.set_clip(0, 0, newWorkArea.width, newWorkArea.height);
+        const newOrientation: MonitorOrientation =
+            newWorkArea.height > newWorkArea.width ? 'portrait' : 'landscape';
+        this._content?.updateOrientation(newOrientation);
     }
 
     public onMovingWindow(

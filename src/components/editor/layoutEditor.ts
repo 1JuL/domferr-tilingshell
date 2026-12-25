@@ -9,6 +9,7 @@ import {
     enableScalingFactorSupport,
     getMonitorScalingFactor,
     getWindowsOfMonitor,
+    MonitorOrientation,
 } from '../../utils/ui';
 import Layout from '../layout/Layout';
 import TileUtils from '../layout/TileUtils';
@@ -31,7 +32,12 @@ export default class LayoutEditor extends St.Widget {
 
     private _minimizedWindows: Meta.Window[];
 
-    constructor(layout: Layout, monitor: Monitor, enableScaling: boolean) {
+    constructor(
+        layout: Layout,
+        monitor: Monitor,
+        enableScaling: boolean,
+        targetOrientation?: MonitorOrientation,
+    ) {
         super({ styleClass: 'layout-editor' });
 
         Main.layoutManager.addChrome(this);
@@ -50,16 +56,26 @@ export default class LayoutEditor extends St.Widget {
         const workArea = Main.layoutManager.getWorkAreaForMonitor(
             monitor.index,
         );
-        this.set_position(workArea.x, workArea.y);
-        this.set_size(workArea.width, workArea.height);
+        const usePortraitCanvas =
+            targetOrientation === 'portrait' && monitor.width >= monitor.height;
+        const canvasHeight = workArea.height;
+        const canvasWidth = usePortraitCanvas
+            ? Math.min(workArea.width, Math.round((canvasHeight * 9) / 16))
+            : workArea.width;
+        const canvasX = usePortraitCanvas
+            ? workArea.x + Math.round((workArea.width - canvasWidth) / 2)
+            : workArea.x;
+
+        this.set_position(canvasX, workArea.y);
+        this.set_size(canvasWidth, canvasHeight);
         this._innerGaps = buildMargin(Settings.get_inner_gaps());
         this._outerGaps = buildMargin(Settings.get_outer_gaps());
         this._sliders = [];
         this._containerRect = buildRectangle({
             x: 0,
             y: 0,
-            width: workArea.width,
-            height: workArea.height,
+            width: canvasWidth,
+            height: canvasHeight,
         });
 
         this._minimizedWindows = getWindowsOfMonitor(monitor).filter(

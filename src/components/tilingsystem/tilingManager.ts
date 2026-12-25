@@ -5,6 +5,7 @@ import {
     buildMargin,
     buildRectangle,
     buildTileGaps,
+    getMonitorOrientation,
     getMonitorScalingFactor,
     getScalingFactorOf,
     getWindows,
@@ -156,6 +157,7 @@ export class TilingManager {
             Main.uiGroup,
             this._workArea,
             monitorScalingFactor,
+            getMonitorOrientation(this._monitor.index),
         );
     }
 
@@ -921,9 +923,9 @@ export class TilingManager {
             return;
 
         const wasSnapAssistingLayout = this._snapAssistingInfo.isSnapAssisting
-            ? GlobalState.get().layouts.find(
-                  (lay) => lay.id === this._snapAssistingInfo.layoutId,
-              )
+            ? GlobalState.get()
+                  .getLayoutsForMonitor(this._monitor.index)
+                  .find((lay) => lay.id === this._snapAssistingInfo.layoutId)
             : undefined;
 
         // disable snap assistance

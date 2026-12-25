@@ -5,7 +5,7 @@ import SignalHandling from './signalHandling';
 import { GObject, Meta, Gio } from '../gi/ext';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import { logger } from './logger';
-import { getWindows } from './ui';
+import { getMonitorOrientation, getWindows, MonitorOrientation } from './ui';
 import ExtendedWindow from '../components/tilingsystem/extendedWindow';
 
 const debug = logger('GlobalState');
@@ -37,6 +37,7 @@ export default class GlobalState extends GObject.Object {
 
     private _signals: SignalHandling;
     private _layouts: Layout[];
+    private _portraitLayouts: Layout[];
     private _tilePreviewAnimationTime: number;
     // if workspaces are reordered, we use this map to know which layouts where selected
     // to each workspace and we save the new ordering in the settings
@@ -52,6 +53,7 @@ export default class GlobalState extends GObject.Object {
         if (this._instance) {
             this._instance._signals.disconnect();
             this._instance._layouts = [];
+            this._instance._portraitLayouts = [];
             this._instance = null;
         }
     }
@@ -61,6 +63,7 @@ export default class GlobalState extends GObject.Object {
 
         this._signals = new SignalHandling();
         this._layouts = Settings.get_layouts_json();
+        this._portraitLayouts = Settings.get_portrait_layouts_json();
         this._tilePreviewAnimationTime = 100;
         this._selected_layouts = new Map();
         this.validate_selected_layouts();
@@ -82,6 +85,15 @@ export default class GlobalState extends GObject.Object {
 
         this._signals.connect(
             Settings,
+            Settings.KEY_SETTING_PORTRAIT_LAYOUTS_JSON,
+            () => {
+                this._portraitLayouts = Settings.get_portrait_layouts_json();
+                this.emit(GlobalState.SIGNAL_LAYOUTS_CHANGED);
+            },
+        );
+
+        this._signals.connect(
+            Settings,
             Settings.KEY_SETTING_SELECTED_LAYOUTS,
             () => {
                 const selected_layouts = Settings.get_selected_layouts();
@@ -90,7 +102,6 @@ export default class GlobalState extends GObject.Object {
                     return;
                 }
 
-                const defaultLayout: Layout = this._layouts[0];
                 const n_monitors = Main.layoutManager.monitors.length;
                 const n_workspaces = global.workspaceManager.get_n_workspaces();
                 for (let i = 0; i < n_workspaces; i++) {
@@ -100,10 +111,14 @@ export default class GlobalState extends GObject.Object {
 
                     const monitors_layouts =
                         i < selected_layouts.length
-                            ? selected_layouts[i]
-                            : [defaultLayout.id];
-                    while (monitors_layouts.length < n_monitors)
-                        monitors_layouts.push(defaultLayout.id);
+                            ? [...selected_layouts[i]]
+                            : [];
+                    while (monitors_layouts.length < n_monitors) {
+                        const monIdx = monitors_layouts.length;
+                        monitors_layouts.push(
+                            this.getLayoutsForMonitor(monIdx)[0].id,
+                        );
+                    }
                     while (monitors_layouts.length > n_monitors)
                         monitors_layouts.pop();
 
@@ -137,7 +152,8 @@ export default class GlobalState extends GObject.Object {
                 if (secondLastWsLayoutsId.length === 0) {
                     secondLastWsLayoutsId.push(
                         ...Main.layoutManager.monitors.map(
-                            () => this._layouts[0].id,
+                            (_mon, monIdx) =>
+                                this.getLayoutsForMonitor(monIdx)[0].id,
                         ),
                     );
                 }
@@ -205,18 +221,19 @@ export default class GlobalState extends GObject.Object {
             if (!ws) continue;
 
             const monitors_layouts =
-                i < old_selected_layouts.length ? old_selected_layouts[i] : [];
-            while (monitors_layouts.length < n_monitors)
-                monitors_layouts.push(this._layouts[0].id);
+                i < old_selected_layouts.length
+                    ? [...old_selected_layouts[i]]
+                    : [];
+            while (monitors_layouts.length < n_monitors) {
+                const monIdx = monitors_layouts.length;
+                monitors_layouts.push(this.getLayoutsForMonitor(monIdx)[0].id);
+            }
             while (monitors_layouts.length > n_monitors) monitors_layouts.pop();
 
-            monitors_layouts.forEach((_, ind) => {
-                if (
-                    this._layouts.findIndex(
-                        (lay) => lay.id === monitors_layouts[ind],
-                    ) === -1
-                )
-                    monitors_layouts[ind] = monitors_layouts[0];
+            monitors_layouts.forEach((layoutId, ind) => {
+                const monLayouts = this.getLayoutsForMonitor(ind);
+                if (monLayouts.findIndex((lay) => lay.id === layoutId) === -1)
+                    monitors_layouts[ind] = monLayouts[0].id;
             });
 
             this._selected_layouts.set(ws, monitors_layouts);
@@ -243,64 +260,109 @@ export default class GlobalState extends GObject.Object {
         return this._layouts;
     }
 
-    public addLayout(newLay: Layout) {
-        this._layouts.push(newLay);
-        // easy way to trigger save and signal emission
-        this.layouts = this._layouts;
+    public getLayoutsForOrientation(
+        orientation: MonitorOrientation,
+    ): Layout[] {
+        return orientation === 'portrait'
+            ? this._portraitLayouts
+            : this._layouts;
     }
 
-    public deleteLayout(layoutToDelete: Layout) {
-        const layFoundIndex = this._layouts.findIndex(
+    public getLayoutsForMonitor(monitorIndex: number): Layout[] {
+        return this.getLayoutsForOrientation(
+            getMonitorOrientation(monitorIndex),
+        );
+    }
+
+    public setLayoutsForOrientation(
+        layouts: Layout[],
+        orientation: MonitorOrientation,
+    ) {
+        if (orientation === 'portrait') {
+            this._portraitLayouts = layouts;
+            Settings.save_portrait_layouts_json(layouts);
+        } else {
+            this._layouts = layouts;
+            Settings.save_layouts_json(layouts);
+        }
+        this.emit(GlobalState.SIGNAL_LAYOUTS_CHANGED);
+    }
+
+    public addLayout(
+        newLay: Layout,
+        orientation: MonitorOrientation = 'landscape',
+    ) {
+        const target = this.getLayoutsForOrientation(orientation);
+        target.push(newLay);
+        // easy way to trigger save and signal emission
+        this.setLayoutsForOrientation(target, orientation);
+    }
+
+    public deleteLayout(
+        layoutToDelete: Layout,
+        orientation: MonitorOrientation = 'landscape',
+    ) {
+        const target = this.getLayoutsForOrientation(orientation);
+        const layFoundIndex = target.findIndex(
             (lay) => lay.id === layoutToDelete.id,
         );
-        if (layFoundIndex === -1) return;
+        if (layFoundIndex === -1 || target.length <= 1) return;
 
-        this._layouts.splice(layFoundIndex, 1);
+        target.splice(layFoundIndex, 1);
 
         // easy way to trigger a save and emit layouts-changed signal
-        this.layouts = this._layouts;
+        this.setLayoutsForOrientation(target, orientation);
 
+        let changed = false;
         this._selected_layouts.forEach((monitors_selected) => {
-            if (
-                layoutToDelete.id ===
-                monitors_selected[Main.layoutManager.primaryIndex]
-            ) {
-                monitors_selected[Main.layoutManager.primaryIndex] =
-                    this._layouts[0].id;
-                this._save_selected_layouts();
-            }
+            monitors_selected.forEach((selectedId, monIdx) => {
+                if (
+                    getMonitorOrientation(monIdx) === orientation &&
+                    selectedId === layoutToDelete.id
+                ) {
+                    monitors_selected[monIdx] = target[0].id;
+                    changed = true;
+                }
+            });
         });
+        if (changed) this._save_selected_layouts();
     }
 
-    public editLayout(newLay: Layout) {
-        const layFoundIndex = this._layouts.findIndex(
-            (lay) => lay.id === newLay.id,
-        );
+    public editLayout(
+        newLay: Layout,
+        orientation: MonitorOrientation = 'landscape',
+    ) {
+        const target = this.getLayoutsForOrientation(orientation);
+        const layFoundIndex = target.findIndex((lay) => lay.id === newLay.id);
         if (layFoundIndex === -1) return;
 
-        this._layouts[layFoundIndex] = newLay;
+        target[layFoundIndex] = newLay;
         // easy way to trigger save and signal emission
-        this.layouts = this._layouts;
+        this.setLayoutsForOrientation(target, orientation);
     }
 
-    public swapLayouts(first: number, second: number) {
-        const tmp = this._layouts[first];
-        this._layouts[first] = this._layouts[second];
-        this._layouts[second] = tmp;
+    public swapLayouts(
+        first: number,
+        second: number,
+        orientation: MonitorOrientation = 'landscape',
+    ) {
+        const target = this.getLayoutsForOrientation(orientation);
+        const tmp = target[first];
+        target[first] = target[second];
+        target[second] = tmp;
         // easy way to trigger save and signal emission
-        this.layouts = this._layouts;
+        this.setLayoutsForOrientation(target, orientation);
     }
 
     set layouts(layouts: Layout[]) {
-        this._layouts = layouts;
-        Settings.save_layouts_json(layouts);
-        this.emit(GlobalState.SIGNAL_LAYOUTS_CHANGED);
+        this.setLayoutsForOrientation(layouts, 'landscape');
     }
 
     public getSelectedLayoutOfMonitor(
         monitorIndex: number,
         workspaceIndex: number,
     ): Layout {
+        const monLayouts = this.getLayoutsForMonitor(monitorIndex);
         const selectedLayouts = Settings.get_selected_layouts();
         if (workspaceIndex < 0 || workspaceIndex >= selectedLayouts.length)
             workspaceIndex = 0;
@@ -308,14 +370,14 @@ export default class GlobalState extends GObject.Object {
         const monitors_selected =
             workspaceIndex < selectedLayouts.length
                 ? selectedLayouts[workspaceIndex]
-                : GlobalState.get().layouts[0].id;
+                : [];
         if (monitorIndex < 0 || monitorIndex >= monitors_selected.length)
-            monitorIndex = 0;
+            return monLayouts[0];
 
         return (
-            this._layouts.find(
+            monLayouts.find(
                 (lay) => lay.id === monitors_selected[monitorIndex],
-            ) || this._layouts[0]
+            ) || monLayouts[0]
         );
     }
 

@@ -5,6 +5,18 @@ import * as Config from 'resource:///org/gnome/shell/misc/config.js';
 
 export const getMonitors = (): Monitor[] => Main.layoutManager.monitors;
 
+export type MonitorOrientation = 'landscape' | 'portrait';
+
+export const isPortraitMonitor = (monitorIndex: number): boolean => {
+    const monitor = Main.layoutManager.monitors[monitorIndex];
+    return monitor ? monitor.height > monitor.width : false;
+};
+
+export const getMonitorOrientation = (
+    monitorIndex: number,
+): MonitorOrientation =>
+    isPortraitMonitor(monitorIndex) ? 'portrait' : 'landscape';
+
 export const isPointInsideRect = (
     point: { x: number; y: number },
     rect: Mtk.Rectangle,

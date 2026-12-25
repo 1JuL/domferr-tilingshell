@@ -5,7 +5,9 @@ import Settings from '../../settings/settings';
 import { St, Clutter } from '../../gi/ext';
 import {
     enableScalingFactorSupport,
+    getMonitorOrientation,
     getMonitorScalingFactor,
+    MonitorOrientation,
 } from '../../utils/ui';
 import * as SwitcherPopup from 'resource:///org/gnome/shell/ui/switcherPopup.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
@@ -14,6 +16,8 @@ import { widgetOrientation } from '../../utils/gnomesupport';
 
 const LAYOUT_HEIGHT: number = 72;
 const LAYOUT_WIDTH: number = 128; // 16:9 ratio. -> (16*layoutHeight) / 9 and then rounded to int
+const PORTRAIT_LAYOUT_HEIGHT: number = 128;
+const PORTRAIT_LAYOUT_WIDTH: number = 72; // 9:16 ratio
 const GAPS = 3;
 
 class LayoutSwitcherList extends SwitcherPopup.SwitcherList {
@@ -26,16 +30,19 @@ class LayoutSwitcherList extends SwitcherPopup.SwitcherList {
     private _highlighted!: number;
 
     private _buttons: LayoutButton[];
+    private _orientation: MonitorOrientation;
 
     constructor(
         items: Layout[],
         parent: LayoutSwitcherPopup,
+        orientation: MonitorOrientation,
         monitorScalingFactor?: number,
     ) {
         // @ts-expect-error "Parent can take a boolean"
         super(false); // false since layouts won't be squared
         this.add_style_class_name('layout-switcher-list');
         this._buttons = [];
+        this._orientation = orientation;
         // we need to add this as child before adding the layouts
         // so those can call get_theme_node on their parent
         // then we can remove this as child
@@ -53,13 +60,22 @@ class LayoutSwitcherList extends SwitcherPopup.SwitcherList {
         // @ts-expect-error "addItem can take a St.Widget"
         this.addItem(box, new St.Widget());
 
+        const layoutHeight =
+            this._orientation === 'portrait'
+                ? PORTRAIT_LAYOUT_HEIGHT
+                : LAYOUT_HEIGHT;
+        const layoutWidth =
+            this._orientation === 'portrait'
+                ? PORTRAIT_LAYOUT_WIDTH
+                : LAYOUT_WIDTH;
+
         this._buttons.push(
             new LayoutButton(
                 box,
                 layout,
                 Settings.get_inner_gaps(1).top > 0 ? GAPS : 0,
-                LAYOUT_HEIGHT,
-                LAYOUT_WIDTH,
+                layoutHeight,
+                layoutWidth,
             ),
         );
     }
@@ -94,18 +110,24 @@ export class LayoutSwitcherPopup extends SwitcherPopup.SwitcherPopup {
     private _backwardAction: number;
 
     constructor(action: number, backwardAction: number, enableScaling: boolean) {
+        const focusWindow = global.display.focus_window;
+        const monitorIndex = focusWindow
+            ? focusWindow.get_monitor()
+            : Main.layoutManager.primaryIndex;
+        const orientation = getMonitorOrientation(monitorIndex);
         // @ts-expect-error "Parent can take a list"
-        super(GlobalState.get().layouts);
+        super(GlobalState.get().getLayoutsForOrientation(orientation));
 
         this._action = action;
         this._backwardAction = backwardAction;
         // handle scale factor of the monitor
         const monitorScalingFactor = enableScaling
-            ? getMonitorScalingFactor(this._getCurrentMonitorIndex())
+            ? getMonitorScalingFactor(monitorIndex)
             : undefined;
         this._switcherList = new LayoutSwitcherList(
             this._items,
             this,
+            orientation,
             monitorScalingFactor,
         );
     }
@@ -115,9 +137,10 @@ export class LayoutSwitcherPopup extends SwitcherPopup.SwitcherPopup {
             this._getCurrentMonitorIndex(),
             global.workspaceManager.get_active_workspace_index(),
         );
-        this._selectedIndex = GlobalState.get().layouts.findIndex(
+        const foundIndex = this._items.findIndex(
             (lay) => lay.id === selectedLay.id,
         );
+        this._selectedIndex = foundIndex >= 0 ? foundIndex : 0;
         // backward is the one passed to show function
         if (backward) this._select(this._previous());
         else this._select(this._next());
